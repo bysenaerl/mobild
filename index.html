@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>BLE Trilaterasyon</title>
+  <style>
+    body { margin:0; font-family: sans-serif; text-align:center; }
+    canvas { background:#fff; display:block; margin:auto; }
+    #rssi { margin-top:10px; }
+    button { padding:10px 20px; font-size:16px; margin:10px; }
+  </style>
+</head>
+<body>
+  <h2>BLE Konum Takibi</h2>
+  <canvas id="map" width="800" height="600"></canvas>
+  <div>
+    <button id="scanBtn">Cihazları Tara</button>
+  </div>
+  <div id="rssi"></div>
+
+<script>
+const targetNames = ["ABS1", "ABS2", "ABS3"];
+const absCoords = {
+  "ABS1": { x:0, y:0 },
+  "ABS2": { x:280, y:0 },
+  "ABS3": { x:140, y:242 }
+};
+const scaleFactor = 1; // küçültülmüş üçgen
+
+const devices = {};
+const rssiValues = {};
+
+const canvas = document.getElementById("map");
+const ctx = canvas.getContext("2d");
+
+function getOffsets() {
+  const maxX = Math.max(...Object.values(absCoords).map(c => c.x)) * scaleFactor;
+  const maxY = Math.max(...Object.values(absCoords).map(c => c.y)) * scaleFactor;
+  const centerX = maxX / 2;
+  const centerY = maxY / 2;
+  return {
+    xOffset: canvas.width / 2 - centerX,
+    yOffset: canvas.height / 2 - centerY
+  };
+}
+
+function drawMap(position=null) {
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  const { xOffset, yOffset } = getOffsets();
+
+  // Çapa noktaları ve üçgen çizgiler
+  ctx.strokeStyle = "lightgrey";
+  ctx.lineWidth = 2;
+  const points = [];
+  for (let name in absCoords) {
+    const coord = absCoords[name];
+    const x = coord.x * scaleFactor + xOffset;
+    const y = canvas.height - (coord.y * scaleFactor + yOffset);
+    points.push({x,y});
+    ctx.beginPath();
+    ctx.arc(x, y, 5, 0, 2*Math.PI);
+    ctx.fillStyle = "black";
+    ctx.fill();
+    ctx.fillText(name, x+8, y-8);
+  }
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, points[0].y);
+  ctx.lineTo(points[1].x, points[1].y);
+  ctx.lineTo(points[2].x, points[2].y);
+  ctx.closePath();
+  ctx.stroke();
+
+  // Konum noktası
+  if (position) {
+    ctx.beginPath();
+    ctx.arc(position.x, position.y, 6, 0, 2*Math.PI);
+    ctx.fillStyle = "purple";
+    ctx.fill();
+  }
+}
+
+function rssiToDistance(rssi, A=-30, n=2) {
+  return Math.pow(10, (A - rssi) / (10 * n));
+}
+
+function trilaterate(p1, p2, p3, d1, d2, d3) {
+  const A = [
+    [2*(p2.x - p1.x), 2*(p2.y - p1.y)],
+    [2*(p3.x - p2.x), 2*(p3.y - p2.y)]
+  ];
+  const b = [
+    d1**2 - d2**2 - p1.x**2 + p2.x**2 - p1.y**2 + p2.y**2,
+    d2**2 - d3**2 - p2.x**2 + p3.x**2 - p2.y**2 + p3.y**2
+  ];
+  const det = A[0][0]*A[1][1] - A[0][1]*A[1][0];
+  if (Math.abs(det) < 1e-6) return null;
+  const x = (b[0]*A[1][1] - b[1]*A[0][1]) / det;
+  const y = (A[0][0]*b[1] - A[1][0]*b[0]) / det;
+  return {x, y};
+}
+
+async function connectToDevice(name) {
+  try {
+    const device = await navigator.bluetooth.requestDevice({
+      filters: [{ name }],
+      optionalServices: ["battery_service"] // RSSI almak için bağlanma
+    });
+    const server = await device.gatt.connect();
+    devices[name] = { device, server };
+    console.log(`${name} bağlı`);
+  } catch (err) {
+    console.error(`Bağlantı hatası ${name}:`, err);
+  }
+}
+
+async function readRSSIFromDevice(deviceObj) {
+  // Web Bluetooth'ta doğrudan RSSI okuma API'si yok
+  // Bağlantı RSSI'sini almak için "device.watchAdvertisements" yerine
+  // tekrar bağlanma ve `device.rssi` desteği gereklidir (tarayıcı desteklemiyor)
+  // Dolayısıyla burada GATT bağlantısını koruyacağız ve reklam RSSI'si
+  // bağlanmadan önce ölçülecek
+  return null;
+}
+
+async function scanAllDevices() {
+  for (let name of targetNames) {
+    await connectToDevice(name);
+  }
+  updateLoop();
+}
+
+function updateLoop() {
+  setInterval(() => {
+    // Not: Web Bluetooth doğrudan RSSI vermez, ancak bağlanma öncesi RSSI kullanabilir
+    // Bağlı cihazların RSSI'sini almak için tarayıcı API'si kısıtlıdır
+    // Alternatif: Native uygulama
+    console.log("Bağlı cihazlar:", devices);
+  }, 2000);
+}
+
+document.getElementById("scanBtn").addEventListener("click", scanAllDevices);
+
+drawMap();
+</script>
+</body>
+</html>
